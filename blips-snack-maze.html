@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Blip’s Snack Maze</title>
+<meta name="claude:search" content="A maze game with space quizzes for kids ages 6 to 10. Guide Blip the alien through a big maze, collect snacks, answer universe trivia at the question marks, and sneak past a space rock that guards one pink zone. Swipe, arrow keys or WASD. Similar to Pac-Man style maze runners with trivia.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--deep:#150a33;--pink:#ff6fb5;--gold:#ffd23f;--teal:#3de0c8;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{height:100%;margin:0;background:var(--deep);color:#fff;font-family:"Baloo 2",system-ui,sans-serif;overflow:hidden}
+body{position:relative}
+canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block}
+#hud{position:absolute;top:calc(env(safe-area-inset-top,0px) + 6px);left:0;right:0;display:flex;justify-content:space-between;padding:0 16px;font-size:22px;font-weight:800;pointer-events:none}
+#ov,#qz{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;background:rgba(21,10,51,.84)}
+#ov h1{font-size:clamp(38px,9vw,64px);margin:0 0 8px;color:var(--gold);line-height:1}
+#ov p{font-size:20px;margin:0 0 20px;max-width:420px;line-height:1.3}
+#card{width:100%;max-width:420px;background:#2e1a66;border:3px solid var(--teal);border-radius:24px;padding:20px}
+#qq{font-size:26px;font-weight:800;line-height:1.2;margin-bottom:14px}
+#qf{min-height:26px;font-size:18px;color:var(--gold);margin-top:6px}
+button{font:inherit;font-weight:800;font-size:26px;padding:12px 36px;border:0;border-radius:40px;background:var(--pink);color:#2a0a3d;cursor:pointer;box-shadow:0 6px 0 #b83d82}
+button.opt{display:block;width:100%;font-size:22px;margin:10px 0;padding:10px 16px;background:var(--gold);box-shadow:0 5px 0 #b8901c}
+button.opt:disabled{opacity:.35;box-shadow:none;cursor:default}
+button:active:not(:disabled){transform:translateY(4px)}
+button:focus-visible{outline:4px solid var(--teal);outline-offset:3px}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud" class="hide"><span id="lv">Level 1</span><span id="sc"></span></div>
+<div id="ov">
+  <h1 id="t">Blip’s Snack Maze</h1>
+  <p id="m">Collect every snack and answer every ❓ to open the portal. Watch out for the rock in the pink zone! Swipe or use arrow keys. Blip keeps rolling until you turn.</p>
+  <button id="go">Play</button>
+</div>
+<div id="qz" class="hide"><div id="card"><div id="qq"></div><div id="qa"></div><div id="qf"></div></div></div>
+<script>
+const cv=document.getElementById('c'),cx=cv.getContext('2d'),ov=document.getElementById('ov'),hud=document.getElementById('hud'),qz=document.getElementById('qz');
+let W,H,dpr;
+function size(){dpr=devicePixelRatio||1;W=innerWidth;H=innerHeight;cv.width=W*dpr;cv.height=H*dpr;cx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',size);size();
+
+const DX=[0,1,0,-1],DY=[-1,0,1,0],SN=['🍕','🍩','🍪','🍓','🍔'],STEP=140,RSTEP=420;
+const QS=[
+{q:'Which planet is closest to the Sun?',a:'Mercury',w:['Venus','Mars']},
+{q:'Which planet has big, bright rings?',a:'Saturn',w:['Mars','Earth']},
+{q:'What is the name of our galaxy?',a:'The Milky Way',w:['The Pinwheel','The Cosmic Cloud']},
+{q:'What is the Sun?',a:'A star',w:['A planet','A moon']},
+{q:'What goes around the Earth?',a:'The Moon',w:['The Sun','Mars']},
+{q:'Which planet is called the Red Planet?',a:'Mars',w:['Jupiter','Venus']},
+{q:'What is the biggest planet?',a:'Jupiter',w:['Earth','Neptune']},
+{q:'How many planets are in our solar system?',a:'8',w:['6','12']},
+{q:'What do astronauts wear outside their spaceship?',a:'A spacesuit',w:['Pajamas','A raincoat']},
+{q:'What keeps our feet on the ground?',a:'Gravity',w:['Wind','Sound']},
+{q:'What is a shooting star really?',a:'A bit of space rock burning up',w:['A flying firework','A star falling down']},
+{q:'What do we call a group of stars that makes a picture?',a:'A constellation',w:['A compass','A cloud']},
+{q:'How long does Earth take to go around the Sun?',a:'One year',w:['One day','One month']}
+];
+let st='menu',level=1,cols,rows,g,snacks,quizzes,got,qdone,B,R,Z,want,cs,ox,oy,flash=0,pool=[],stars=[],last=0,acc=0,racc=0;
+for(let i=0;i<60;i++)stars.push({x:Math.random(),y:Math.random(),r:Math.random()*1.6+.4});
+const inZ=(x,y)=>x>=Z.x&&x<Z.x+Z.w&&y>=Z.y&&y<Z.y+Z.h;
+
+function build(){
+  cols=Math.min(9+level*2,15);rows=Math.min(14+level*3,26);
+  g=[];for(let y=0;y<rows;y++){g[y]=[];for(let x=0;x<cols;x++)g[y][x]=[1,1,1,1,0]}
+  const stack=[[0,0]];g[0][0][4]=1;
+  while(stack.length){
+    const [x,y]=stack[stack.length-1],o=[];
+    for(let d=0;d<4;d++){const nx=x+DX[d],ny=y+DY[d];if(nx>=0&&ny>=0&&nx<cols&&ny<rows&&!g[ny][nx][4])o.push(d)}
+    if(!o.length){stack.pop();continue}
+    const d=o[Math.random()*o.length|0],nx=x+DX[d],ny=y+DY[d];
+    g[y][x][d]=0;g[ny][nx][(d+2)%4]=0;g[ny][nx][4]=1;stack.push([nx,ny]);
+  }
+  for(let i=0;i<cols*rows*.14;i++){
+    const x=Math.random()*cols|0,y=Math.random()*rows|0,d=Math.random()*4|0,nx=x+DX[d],ny=y+DY[d];
+    if(nx>=0&&ny>=0&&nx<cols&&ny<rows){g[y][x][d]=0;g[ny][nx][(d+2)%4]=0}
+  }
+  // the guarded zone: an open room where the rock patrols
+  Z={w:3+(level>2),h:3};
+  Z.x=2+Math.random()*(cols-Z.w-2)|0;Z.y=3+Math.random()*(rows-Z.h-6)|0;
+  for(let y=Z.y;y<Z.y+Z.h;y++)for(let x=Z.x;x<Z.x+Z.w;x++){
+    if(x<Z.x+Z.w-1){g[y][x][1]=0;g[y][x+1][3]=0}
+    if(y<Z.y+Z.h-1){g[y][x][2]=0;g[y+1][x][0]=0}
+  }
+  const used=new Set(['0,0',(cols-1)+','+(rows-1)]);
+  const pick=z=>{for(;;){const x=Math.random()*cols|0,y=Math.random()*rows|0;
+    if(inZ(x,y)!==z||used.has(x+','+y))continue;used.add(x+','+y);return[x,y]}};
+  snacks=[];const n=5+level*2;
+  for(let i=0;i<n;i++){const[x,y]=pick(i<2);snacks.push({x,y,e:SN[Math.random()*5|0],on:1})}
+  quizzes=[];const nq=Math.min(2+(level>>1),6);
+  for(let i=0;i<nq;i++){const[x,y]=pick(i<1);quizzes.push({x,y,on:1})}
+  got=0;qdone=0;want=-1;acc=0;racc=0;
+  B={x:0,y:0,px:0,py:0,d:-1};
+  const rx=Z.x+(Z.w>>1),ry=Z.y+(Z.h>>1);R={x:rx,y:ry,px:rx,py:ry,d:-1};
+  const hudH=48,m=14;
+  cs=Math.floor(Math.min((W-2*m)/cols,(H-hudH-2*m)/rows));
+  ox=(W-cs*cols)/2;oy=hudH+(H-hudH-cs*rows)/2;
+  upd();
+}
+function upd(){document.getElementById('lv').textContent='Level '+level;
+  document.getElementById('sc').textContent='🍕 '+got+'/'+snacks.length+'   ❓ '+qdone+'/'+quizzes.length}
+function start(l){level=l;build();st='play';ov.classList.add('hide');hud.classList.remove('hide')}
+document.getElementById('go').onclick=()=>start(st==='won'?level+1:1);
+
+addEventListener('keydown',e=>{const k={ArrowUp:0,w:0,ArrowRight:1,d:1,ArrowDown:2,s:2,ArrowLeft:3,a:3}[e.key];if(k!==undefined){want=k;e.preventDefault()}});
+let sx,sy;
+cv.addEventListener('pointerdown',e=>{sx=e.clientX;sy=e.clientY});
+cv.addEventListener('pointermove',e=>{
+  if(sx===undefined)return;const dx=e.clientX-sx,dy=e.clientY-sy;
+  if(Math.max(Math.abs(dx),Math.abs(dy))>22){want=Math.abs(dx)>Math.abs(dy)?(dx>0?1:3):(dy>0?2:0);sx=e.clientX;sy=e.clientY}
+});
+addEventListener('pointerup',()=>{sx=undefined});
+
+function ask(pad){
+  st='quiz';B.d=-1;want=-1;
+  if(!pool.length)pool=QS.slice().sort(()=>Math.random()-.5);
+  const q=pool.pop(),qa=document.getElementById('qa'),qf=document.getElementById('qf');
+  document.getElementById('qq').textContent=q.q;qa.innerHTML='';qf.textContent='';
+  [q.a,...q.w].sort(()=>Math.random()-.5).forEach(o=>{
+    const b=document.createElement('button');b.className='opt';b.textContent=o;
+    b.onclick=()=>{
+      if(o===q.a){pad.on=0;qdone++;upd();qz.classList.add('hide');st='play';acc=0;racc=0;want=-1}
+      else{b.disabled=true;qf.textContent='Not quite. Try another!'}
+    };qa.appendChild(b);
+  });
+  qz.classList.remove('hide');
+}
+function stepBlip(){
+  B.px=B.x;B.py=B.y;
+  if(want>=0&&!g[B.y][B.x][want])B.d=want;
+  if(B.d>=0&&g[B.y][B.x][B.d])B.d=-1;
+  if(B.d>=0){B.x+=DX[B.d];B.y+=DY[B.d]}
+  for(const s of snacks)if(s.on&&s.x==B.x&&s.y==B.y){s.on=0;got++;upd()}
+  for(const p of quizzes)if(p.on&&p.x==B.x&&p.y==B.y){B.px=B.x;B.py=B.y;ask(p);return}
+  if(done()&&B.x==cols-1&&B.y==rows-1)win();
+}
+const done=()=>got==snacks.length&&qdone==quizzes.length;
+function stepRock(){
+  R.px=R.x;R.py=R.y;const o=[];
+  for(let d=0;d<4;d++)if(!g[R.y][R.x][d]&&inZ(R.x+DX[d],R.y+DY[d])&&d!==(R.d+2)%4)o.push(d);
+  if(!o.length)for(let d=0;d<4;d++)if(!g[R.y][R.x][d]&&inZ(R.x+DX[d],R.y+DY[d]))o.push(d);
+  let d=o[Math.random()*o.length|0];
+  if(Math.random()<.3){let bd=1e9;for(const k of o){const dist=Math.abs(R.x+DX[k]-B.x)+Math.abs(R.y+DY[k]-B.y);if(dist<bd){bd=dist;d=k}}}
+  R.d=d;R.x+=DX[d];R.y+=DY[d];
+}
+function hit(){if(R.x==B.x&&R.y==B.y){B.x=B.px=B.y=B.py=0;B.d=-1;want=-1;flash=20}}
+function win(){
+  st='won';hud.classList.add('hide');
+  document.getElementById('t').textContent='Level '+level+' done!';
+  document.getElementById('m').textContent='Blip is stuffed and smart! The next maze is bigger.';
+  document.getElementById('go').textContent='Next maze';ov.classList.remove('hide');
+}
+function wallsPath(){
+  cx.beginPath();
+  for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){
+    const X=ox+x*cs,Y=oy+y*cs,c=g[y][x];
+    if(c[0]){cx.moveTo(X,Y);cx.lineTo(X+cs,Y)}
+    if(c[3]){cx.moveTo(X,Y);cx.lineTo(X,Y+cs)}
+    if(y==rows-1&&c[2]){cx.moveTo(X,Y+cs);cx.lineTo(X+cs,Y+cs)}
+    if(x==cols-1&&c[1]){cx.moveTo(X+cs,Y);cx.lineTo(X+cs,Y+cs)}
+  }
+  cx.stroke();
+}
+function emoji(e,x,y,s){cx.font=s+'px serif';cx.textAlign='center';cx.textBaseline='middle';cx.fillText(e,x,y)}
+function loop(ts){
+  requestAnimationFrame(loop);
+  const dt=Math.min(ts-last,50);last=ts;
+  cx.fillStyle='#24104f';cx.fillRect(0,0,W,H);
+  cx.fillStyle='#fff';
+  for(const s of stars){cx.globalAlpha=.35+.35*Math.sin(ts/600+s.x*20);cx.beginPath();cx.arc(s.x*W,s.y*H,s.r,0,7);cx.fill()}
+  cx.globalAlpha=1;
+  if(!g){emoji('👽',W/2,H*.25+Math.sin(ts/500)*10,80);return}
+  if(st==='play'){
+    acc+=dt;racc+=dt;
+    while(acc>=STEP&&st==='play'){acc-=STEP;stepBlip();if(st==='play')hit()}
+    while(racc>=RSTEP&&st==='play'){racc-=RSTEP;stepRock();hit()}
+  }
+  const bp=Math.min(acc/STEP,1),rp=Math.min(racc/RSTEP,1);
+  // guarded zone
+  cx.fillStyle='rgba(255,111,181,.16)';cx.fillRect(ox+Z.x*cs,oy+Z.y*cs,Z.w*cs,Z.h*cs);
+  cx.strokeStyle='#ff6fb5';cx.lineWidth=2;cx.setLineDash([6,6]);cx.strokeRect(ox+Z.x*cs,oy+Z.y*cs,Z.w*cs,Z.h*cs);cx.setLineDash([]);
+  // portal
+  const ex=ox+(cols-.5)*cs,ey=oy+(rows-.5)*cs,open=done();
+  cx.fillStyle=open?'#3de0c8':'#4a3a78';
+  for(let i=3;i>0;i--){cx.globalAlpha=open?.35+.15*Math.sin(ts/200+i):.6;cx.beginPath();cx.arc(ex,ey,cs*.14*i+(open?Math.sin(ts/150)*2:0),0,7);cx.fill()}
+  cx.globalAlpha=1;
+  cx.strokeStyle='#8f7bff';cx.lineWidth=Math.max(3,cs*.09);cx.lineCap='round';wallsPath();
+  for(const s of snacks)if(s.on)emoji(s.e,ox+(s.x+.5)*cs,oy+(s.y+.5)*cs,cs*.5);
+  for(const p of quizzes)if(p.on)emoji('❓',ox+(p.x+.5)*cs,oy+(p.y+.5)*cs,cs*(.55+.06*Math.sin(ts/250)));
+  {const x=R.px+(R.x-R.px)*rp,y=R.py+(R.y-R.py)*rp;emoji('🪨',ox+(x+.5)*cs,oy+(y+.5)*cs,cs*.62)}
+  const x=B.px+(B.x-B.px)*bp,y=B.py+(B.y-B.py)*bp;
+  if(flash>0){flash--;if(flash%6<3)return}
+  emoji('👽',ox+(x+.5)*cs,oy+(y+.5)*cs,cs*.68);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
